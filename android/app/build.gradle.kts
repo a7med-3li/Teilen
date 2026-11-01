@@ -33,7 +33,7 @@ android {
         // 26 = notification channels; the clipboard flow is built on them
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = "1.0.0"
     }
 
@@ -79,11 +79,11 @@ kotlin {
 // libwebrtc stack and an OkHttp WebSocket for the direct LAN fast-path (Phase 4).
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("com.goterl:lazysodium-android:5.1.0@aar")
-    implementation("net.java.dev.jna:jna:5.13.0@aar")
+    implementation("com.goterl:lazysodium-android:5.2.0@aar")
+    implementation("net.java.dev.jna:jna:5.17.0@aar") // or 5.18.1@aar
     // official libwebrtc Android build (the org.webrtc:google-webrtc artifact died with JCenter):
     // PeerConnection + DataChannel for the local fast-path
-    implementation("io.github.webrtc-sdk:android:125.6422.07")
+    implementation("io.getstream:stream-webrtc-android:1.3.8") // 1.3.x+ supports 16 KB pages
     // the signaling socket only; the data channel carries the actual bytes
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Google Play In-App Updates API
