@@ -5,7 +5,7 @@ import com.backend.admin.entity.TelemetryEvent;
 import com.backend.admin.repository.TelemetryEventRepository;
 import com.backend.auth.entity.Device;
 import com.backend.auth.repository.DeviceRepository;
-import com.backend.item.ShareItemType;
+import com.backend.item.enums.ShareItemType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;

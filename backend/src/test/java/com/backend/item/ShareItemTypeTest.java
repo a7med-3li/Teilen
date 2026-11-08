@@ -1,5 +1,6 @@
 package com.backend.item;
 
+import com.backend.item.enums.ShareItemType;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

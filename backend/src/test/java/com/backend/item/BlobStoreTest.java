@@ -1,5 +1,6 @@
 package com.backend.item;
 
+import com.backend.item.service.BlobStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.server.ResponseStatusException;

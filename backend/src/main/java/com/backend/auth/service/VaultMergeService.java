@@ -2,10 +2,10 @@ package com.backend.auth.service;
 
 import com.backend.auth.entity.User;
 import com.backend.auth.repository.UserRepository;
-import com.backend.item.ShareItemEvent;
-import com.backend.item.ShareItemWebSocketHandler;
-import com.backend.session.Session;
-import com.backend.session.SessionService;
+import com.backend.item.dto.ShareItemEvent;
+import com.backend.item.websocket.ShareItemWebSocketHandler;
+import com.backend.session.entity.Session;
+import com.backend.session.service.SessionService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import org.slf4j.Logger;

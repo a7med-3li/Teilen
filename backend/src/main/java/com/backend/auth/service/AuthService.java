@@ -23,9 +23,9 @@ import com.backend.auth.dto.DeviceCodeRequest;
 import com.backend.auth.dto.DeviceCodeResponse;
 import com.backend.auth.dto.DevicePairRequest;
 import com.backend.auth.dto.DevicePairResponse;
-import com.backend.item.ShareItemEvent;
-import com.backend.item.ShareItemWebSocketHandler;
-import com.backend.session.SessionService;
+import com.backend.item.dto.ShareItemEvent;
+import com.backend.item.websocket.ShareItemWebSocketHandler;
+import com.backend.session.service.SessionService;
 import jakarta.persistence.EntityManager;
 
 import org.slf4j.Logger;

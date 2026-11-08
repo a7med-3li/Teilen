@@ -1,5 +1,7 @@
 package com.backend.version;
 
+import com.backend.version.controller.VersionController;
+import com.backend.version.dto.VersionResponse;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
