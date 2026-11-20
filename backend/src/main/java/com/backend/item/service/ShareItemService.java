@@ -242,7 +242,7 @@ public class ShareItemService {
         }
 
         Duration ttl = resolveTtl(requestedSeconds);
-        item.extendTo(Instant.now().plus(ttl));
+        item.extendTo(item.getExpiresAt().plus(ttl));
         repository.save(item);
         log.info("{} extended item {} by {}s in session {}", userId, id, ttl.toSeconds(), item.getSessionId());
         ShareItemResponse response = response(item);
@@ -250,7 +250,6 @@ public class ShareItemService {
         return response;
     }
 
-    @Scheduled(fixedDelayString = "${teilen.reap-interval-ms:5000}")
     @Transactional
     public void reapExpired() {
         List<ShareItem> expired = repository.findByExpiresAtLessThanEqual(Instant.now());
