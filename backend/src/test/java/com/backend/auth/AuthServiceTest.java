@@ -280,4 +280,80 @@ class AuthServiceTest {
         assertEquals(existing.getName(), session.deviceName());
         verify(devices).save(existing);
     }
+
+    @Test
+    void pairNewcomerDeviceWithOmittedUserCodePerformsDirectLanPairing() {
+        UUID userId = UUID.randomUUID();
+        User primaryUser = new User(userId, "ahmed123", "Ahmed", "hash", Instant.now());
+        when(users.findAll()).thenReturn(java.util.List.of(primaryUser));
+        when(pairings.findAll()).thenReturn(java.util.Collections.emptyList());
+
+        com.backend.auth.dto.DevicePairRequest request = new com.backend.auth.dto.DevicePairRequest(
+                null, "scannerKey123", "Android Phone", "PHONE", "fp-lan-1"
+        );
+
+        com.backend.auth.dto.DevicePairResponse response = authService.pairNewcomerDevice(
+                request, "192.168.1.100", "Android"
+        );
+
+        assertNotNull(response);
+        assertEquals(userId, response.userId());
+        assertEquals("scannerKey123", response.masterKey());
+        assertNotNull(response.token());
+
+        ArgumentCaptor<Device> deviceCaptor = ArgumentCaptor.forClass(Device.class);
+        verify(devices).save(deviceCaptor.capture());
+        Device savedDevice = deviceCaptor.getValue();
+        assertEquals(userId, savedDevice.getUserId());
+        assertEquals("Android Phone", savedDevice.getName());
+        assertEquals("fp-lan-1", savedDevice.getClientFingerprint());
+    }
+
+    @Test
+    void pairNewcomerDeviceWithOmittedUserCodeApprovesActivePairingRequest() {
+        UUID userId = UUID.randomUUID();
+        com.backend.auth.entity.PairingRequest pr = new com.backend.auth.entity.PairingRequest(
+                UUID.randomUUID(), "devHash", "userHash", "Desktop", com.backend.auth.enums.DeviceType.WEB,
+                "Linux", Instant.now(), Instant.now().plusSeconds(300)
+        );
+        pr.setUserId(userId);
+        pr.setKeyPackage("desktopMasterKey");
+
+        when(pairings.findAll()).thenReturn(java.util.List.of(pr));
+
+        com.backend.auth.dto.DevicePairRequest request = new com.backend.auth.dto.DevicePairRequest(
+                "", null, "Android Phone", "PHONE", "fp-lan-2"
+        );
+
+        com.backend.auth.dto.DevicePairResponse response = authService.pairNewcomerDevice(
+                request, "192.168.1.100", "Android"
+        );
+
+        assertNotNull(response);
+        assertEquals(userId, response.userId());
+        assertEquals("desktopMasterKey", response.masterKey());
+        assertEquals(com.backend.auth.enums.PairingStatus.APPROVED, pr.getStatus());
+        verify(pairings).save(pr);
+        verify(devices).save(any(Device.class));
+    }
+
+    @Test
+    void pairDeviceWithCodeWithOmittedUserCodePairsToCaller() {
+        UUID callerUserId = UUID.randomUUID();
+        UUID callerDeviceId = UUID.randomUUID();
+
+        com.backend.auth.dto.DevicePairRequest request = new com.backend.auth.dto.DevicePairRequest(
+                null, "scannerKey456", "Android Phone", "PHONE", "fp-lan-3"
+        );
+
+        com.backend.auth.dto.DevicePairResponse response = authService.pairDeviceWithCode(
+                callerUserId, callerDeviceId, "callerToken", request, "192.168.1.100", "Android"
+        );
+
+        assertNotNull(response);
+        assertEquals(callerUserId, response.userId());
+        assertEquals("scannerKey456", response.masterKey());
+        assertNotNull(response.token());
+        verify(devices).save(any(Device.class));
+    }
 }

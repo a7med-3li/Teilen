@@ -143,6 +143,34 @@ public class ShareItemWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    public void broadcastToAll(Object message) {
+        String payload;
+        if (message instanceof String str) {
+            payload = str;
+        } else {
+            try {
+                payload = objectMapper.writeValueAsString(message);
+            } catch (Exception e) {
+                log.warn("Failed serializing message for broadcastToAll", e);
+                return;
+            }
+        }
+        TextMessage textMessage = new TextMessage(payload);
+        for (Set<WebSocketSession> open : sessions.values()) {
+            for (WebSocketSession session : open) {
+                if (session.isOpen()) {
+                    try {
+                        synchronized (session) {
+                            session.sendMessage(textMessage);
+                        }
+                    } catch (IOException e) {
+                        log.debug("error broadcasting to session {}: {}", session.getId(), e.getMessage());
+                    }
+                }
+            }
+        }
+    }
+
     public void kickDevice(UUID deviceId) {
         if (deviceId == null) return;
         String payload = serialize(ShareItemEvent.kicked());

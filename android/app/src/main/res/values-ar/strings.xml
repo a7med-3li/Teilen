@@ -4,6 +4,10 @@
     <string name="share_label">Teilen</string>
     <string name="process_text_label">نسخ إلى Teilen</string>
     <string name="header_subtitle">مزامنة مشفّرة تماماً بين الأجهزة</string>
+    <string name="nearby_lan_heading">أجهزة قريبة على الشبكة</string>
+    <string name="pair_offline">ربط بدون إنترنت</string>
+    <string name="status_lan_prefix">● شبكة محلية · %1$s</string>
+    <string name="status_lan_arabic">● شبكة محلية · %1$s</string>
 
     <string name="section_account">الحساب</string>
     <string name="section_feed">المشاركات</string>

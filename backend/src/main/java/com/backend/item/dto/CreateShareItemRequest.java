@@ -17,5 +17,12 @@ public record CreateShareItemRequest(
 
         Long ttlSeconds,
 
-        UUID sessionId) {
+        UUID sessionId,
+
+        @Size(max = 64, message = "messageId too long")
+        String messageId) {
+
+    public CreateShareItemRequest(String content, String type, Long ttlSeconds, UUID sessionId) {
+        this(content, type, ttlSeconds, sessionId, null);
+    }
 }

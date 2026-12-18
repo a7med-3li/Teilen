@@ -12,6 +12,10 @@
     public *;
     <init>(...);
 }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class com.goterl.lazysodium.** { *; }
+-dontwarn java.awt.**
 
 # 3. Keep LazySodium & Native JNI Bridges
 -keep class com.goterl.lazysodium.** { *; }

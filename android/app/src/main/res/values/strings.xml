@@ -4,6 +4,10 @@
     <string name="share_label">Teilen</string>
     <string name="process_text_label">Copy to Teilen</string>
     <string name="header_subtitle">zero-knowledge ephemeral transfer</string>
+    <string name="nearby_lan_heading">NEARBY ON LOCAL NETWORK</string>
+    <string name="pair_offline">Pair Offline</string>
+    <string name="status_lan_prefix">● LAN · %1$s</string>
+    <string name="status_lan_arabic">● شبكة محلية · %1$s</string>
 
     <string name="section_account">Account</string>
     <string name="section_feed">Feed</string>

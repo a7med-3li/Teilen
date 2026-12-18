@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -51,13 +52,16 @@ public class ShareItemController {
         return service.create(caller.userId(), caller.deviceId(), request);
     }
 
-    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(path = {"", "/file"}, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public ShareItemResponse upload(@AuthenticationPrincipal AuthenticatedUser caller,
                                     @RequestPart("file") MultipartFile file,
                                     @RequestParam(value = "ttlSeconds", required = false) Long ttlSeconds,
-                                    @RequestParam(value = "sessionId", required = false) UUID sessionId) {
-        return service.upload(caller.userId(), caller.deviceId(), file, ttlSeconds, sessionId);
+                                    @RequestParam(value = "sessionId", required = false) UUID sessionId,
+                                    @RequestParam(value = "messageId", required = false) String paramMessageId,
+                                    @RequestHeader(value = "X-Message-Id", required = false) String headerMessageId) {
+        String msgId = (paramMessageId != null && !paramMessageId.isBlank()) ? paramMessageId : headerMessageId;
+        return service.upload(caller.userId(), caller.deviceId(), file, ttlSeconds, sessionId, msgId);
     }
 
     @GetMapping

@@ -53,6 +53,10 @@ public class ShareItem {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
+    /** Client-supplied UUID v4 for cross-channel deduplication & idempotency. */
+    @Column(name = "client_message_id", length = 64)
+    private String clientMessageId;
+
     protected ShareItem() {
         // for JPA
     }
@@ -137,5 +141,13 @@ public class ShareItem {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public String getClientMessageId() {
+        return clientMessageId;
+    }
+
+    public void setClientMessageId(String clientMessageId) {
+        this.clientMessageId = clientMessageId;
     }
 }

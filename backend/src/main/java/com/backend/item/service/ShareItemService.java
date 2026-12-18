@@ -101,12 +101,22 @@ public class ShareItemService {
         ShareItemType type = resolveType(request.type(), content);
         Duration ttl = resolveTtl(request.ttlSeconds());
         UUID sessionId = resolveSessionId(userId, request.sessionId());
+        String msgId = cleanMessageId(request.messageId());
+
+        if (msgId != null) {
+            var existing = findDuplicate(userId, sessionId, msgId);
+            if (existing.isPresent()) {
+                log.debug("Deduplicated repeat create for messageId={}", msgId);
+                return response(existing.get());
+            }
+        }
 
         Instant now = Instant.now();
         ShareItem item = new ShareItem(UUID.randomUUID(), userId, sessionId, type, content, now, now.plus(ttl));
+        item.setClientMessageId(msgId);
         repository.save(item);
 
-        log.info("{} created {} item {} in session {} (expires in {}s)", userId, type, item.getId(), sessionId, ttl.toSeconds());
+        log.info("{} created {} item {} in session {} (expires in {}s, messageId={})", userId, type, item.getId(), sessionId, ttl.toSeconds(), msgId);
         broadcastToSession(sessionId, userId, ShareItemEvent.created(item, null));
 
         if (telemetryService != null) {
@@ -118,21 +128,35 @@ public class ShareItemService {
 
     @Transactional
     public ShareItemResponse upload(UUID userId, MultipartFile file, Long requestedTtl) {
-        return upload(userId, null, file, requestedTtl, null);
+        return upload(userId, null, file, requestedTtl, null, null);
     }
 
     @Transactional
     public ShareItemResponse upload(UUID userId, MultipartFile file, Long requestedTtl, UUID requestedSessionId) {
-        return upload(userId, null, file, requestedTtl, requestedSessionId);
+        return upload(userId, null, file, requestedTtl, requestedSessionId, null);
     }
 
     @Transactional
     public ShareItemResponse upload(UUID userId, UUID deviceId, MultipartFile file, Long requestedTtl, UUID requestedSessionId) {
+        return upload(userId, deviceId, file, requestedTtl, requestedSessionId, null);
+    }
+
+    @Transactional
+    public ShareItemResponse upload(UUID userId, UUID deviceId, MultipartFile file, Long requestedTtl, UUID requestedSessionId, String rawMessageId) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no file in the upload");
         }
         String fileName = fileNameOf(file.getOriginalFilename());
         UUID sessionId = resolveSessionId(userId, requestedSessionId);
+        String msgId = cleanMessageId(rawMessageId);
+
+        if (msgId != null) {
+            var existing = findDuplicate(userId, sessionId, msgId);
+            if (existing.isPresent()) {
+                log.debug("Deduplicated repeat file upload for messageId={}", msgId);
+                return response(existing.get());
+            }
+        }
 
         UUID id = UUID.randomUUID();
         BlobStore.Stored stored;
@@ -149,10 +173,11 @@ public class ShareItemService {
         Instant now = Instant.now();
         ShareItem item = new ShareItem(id, userId, sessionId, type, fileName, stored.storageRef(),
                 file.getContentType(), stored.sizeBytes(), now, now.plus(ttl));
+        item.setClientMessageId(msgId);
         repository.save(item);
 
-        log.info("{} uploaded {} item {} in session {} ({} bytes, expires in {}s)", userId, type, id,
-                sessionId, stored.sizeBytes(), ttl.toSeconds());
+        log.info("{} uploaded {} item {} in session {} ({} bytes, expires in {}s, messageId={})", userId, type, id,
+                sessionId, stored.sizeBytes(), ttl.toSeconds(), msgId);
         String blobUrl = blobLinks.linkFor(id, item.getExpiresAt());
         broadcastToSession(sessionId, userId, ShareItemEvent.created(item, blobUrl));
 
@@ -161,6 +186,112 @@ public class ShareItemService {
         }
 
         return ShareItemResponse.from(item, blobUrl);
+    }
+
+    @Transactional
+    public ShareItemResponse stream(UUID userId, UUID deviceId, String rawFileName, String mimeType,
+                                    InputStream in, Long requestedTtl, UUID requestedSessionId) {
+        return stream(userId, deviceId, rawFileName, mimeType, in, requestedTtl, requestedSessionId, null);
+    }
+
+    @Transactional
+    public ShareItemResponse stream(UUID userId, UUID deviceId, String rawFileName, String mimeType,
+                                    InputStream in, Long requestedTtl, UUID requestedSessionId, String rawMessageId) {
+        if (in == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no stream in the upload");
+        }
+        String fileName = fileNameOf(rawFileName);
+        UUID sessionId = resolveSessionId(userId, requestedSessionId);
+        String msgId = cleanMessageId(rawMessageId);
+
+        if (msgId != null) {
+            var existing = findDuplicate(userId, sessionId, msgId);
+            if (existing.isPresent()) {
+                log.debug("Deduplicated repeat stream upload for messageId={}", msgId);
+                return response(existing.get());
+            }
+        }
+
+        UUID id = UUID.randomUUID();
+        BlobStore.Stored stored;
+        try {
+            stored = blobStore.store(id, in);
+        } catch (IOException e) {
+            log.warn("stream upload of {} failed", fileName, e);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "could not read the upload stream");
+        }
+
+        return persistStreamedItem(id, userId, deviceId, sessionId, fileName, mimeType, stored, requestedTtl, msgId);
+    }
+
+    @Transactional
+    public ShareItemResponse finalizePartialStream(UUID userId, UUID deviceId, String uploadId, String rawFileName,
+                                                 String mimeType, Long requestedTtl, UUID requestedSessionId, String rawMessageId) {
+        String fileName = fileNameOf(rawFileName);
+        UUID sessionId = resolveSessionId(userId, requestedSessionId);
+        String msgId = cleanMessageId(rawMessageId);
+
+        if (msgId != null) {
+            var existing = findDuplicate(userId, sessionId, msgId);
+            if (existing.isPresent()) {
+                return response(existing.get());
+            }
+        }
+
+        UUID id = UUID.randomUUID();
+        BlobStore.Stored stored;
+        try {
+            stored = blobStore.promotePartial(uploadId, id);
+        } catch (IOException e) {
+            log.warn("failed promoting partial upload {}", uploadId, e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "could not finalize upload");
+        }
+        return persistStreamedItem(id, userId, deviceId, sessionId, fileName, mimeType, stored, requestedTtl, msgId);
+    }
+
+    private ShareItemResponse persistStreamedItem(UUID id, UUID userId, UUID deviceId, UUID sessionId,
+                                                  String fileName, String mimeType, BlobStore.Stored stored,
+                                                  Long requestedTtl, String msgId) {
+        ShareItemType type = ShareItemType.fromMime(mimeType, fileName);
+        Duration ttl = resolveTtl(requestedTtl);
+
+        Instant now = Instant.now();
+        ShareItem item = new ShareItem(id, userId, sessionId, type, fileName, stored.storageRef(),
+                mimeType != null && !mimeType.isBlank() ? mimeType : "application/octet-stream",
+                stored.sizeBytes(), now, now.plus(ttl));
+        item.setClientMessageId(msgId);
+        repository.save(item);
+
+        log.info("{} streamed {} item {} in session {} ({} bytes, expires in {}s, messageId={})", userId, type, id,
+                sessionId, stored.sizeBytes(), ttl.toSeconds(), msgId);
+        String blobUrl = blobLinks.linkFor(id, item.getExpiresAt());
+        broadcastToSession(sessionId, userId, ShareItemEvent.created(item, blobUrl));
+
+        if (telemetryService != null) {
+            telemetryService.recordItemShared(userId, type, stored.sizeBytes(), ttl.toSeconds(), deviceId);
+        }
+
+        return ShareItemResponse.from(item, blobUrl);
+    }
+
+    private java.util.Optional<ShareItem> findDuplicate(UUID userId, UUID sessionId, String msgId) {
+        if (sessionId != null) {
+            var bySession = repository.findFirstBySessionIdAndClientMessageId(sessionId, msgId);
+            if (bySession.isPresent() && bySession.get().getExpiresAt().isAfter(Instant.now())) {
+                return bySession;
+            }
+        }
+        var byUser = repository.findFirstByUserIdAndClientMessageId(userId, msgId);
+        if (byUser.isPresent() && byUser.get().getExpiresAt().isAfter(Instant.now())) {
+            return byUser;
+        }
+        return java.util.Optional.empty();
+    }
+
+    private String cleanMessageId(String raw) {
+        if (raw == null) return null;
+        String t = raw.strip();
+        return t.isBlank() ? null : (t.length() > 64 ? t.substring(0, 64) : t);
     }
 
     @Transactional(readOnly = true)

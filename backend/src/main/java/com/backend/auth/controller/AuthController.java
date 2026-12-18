@@ -37,6 +37,9 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -45,18 +48,41 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @RestController
 public class AuthController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
+
     private final AuthService auth;
     private final QrCodes qrCodes;
+    private final com.backend.item.websocket.ShareItemWebSocketHandler webSocketHandler;
+    private final Map<String, CompletableFuture<LanPairingDecision>> pendingPairingRequests = new ConcurrentHashMap<>();
+
+    public record LanPairingDecision(Boolean approved, String masterKey) {
+        public LanPairingDecision(Boolean approved) {
+            this(approved, null);
+        }
+    }
 
     public AuthController(AuthService auth, QrCodes qrCodes) {
+        this(auth, qrCodes, null);
+    }
+
+    @Autowired
+    public AuthController(AuthService auth, QrCodes qrCodes,
+                          @Autowired(required = false) com.backend.item.websocket.ShareItemWebSocketHandler webSocketHandler) {
         this.auth = auth;
         this.qrCodes = qrCodes;
+        this.webSocketHandler = webSocketHandler;
     }
 
     /** creates an account with username and password, pairs this device, sets HttpOnly cookie */
@@ -167,11 +193,114 @@ public class AuthController {
     }
 
     @PostMapping("/api/auth/device/pair")
-    public ResponseEntity<DevicePairResponse> pair(@AuthenticationPrincipal AuthenticatedUser caller,
-                                                   @Valid @RequestBody DevicePairRequest request,
-                                                   HttpServletRequest httpRequest,
-                                                   HttpServletResponse httpResponse) {
-        return pairAndMergeDevices(caller, request, httpRequest, httpResponse);
+    public ResponseEntity<?> pair(@AuthenticationPrincipal AuthenticatedUser caller,
+                                  @Valid @RequestBody DevicePairRequest request,
+                                  HttpServletRequest httpRequest,
+                                  HttpServletResponse httpResponse) {
+        String code = request.userCode();
+        if (code != null && !code.isBlank()) {
+            return pairAndMergeDevices(caller, request, httpRequest, httpResponse);
+        }
+
+        // Direct LAN 1-tap pairing (userCode omitted): require desktop confirmation
+        String requestId = UUID.randomUUID().toString();
+        CompletableFuture<LanPairingDecision> future = new CompletableFuture<>();
+        pendingPairingRequests.put(requestId, future);
+
+        String rawFp = request.clientFingerprint() != null ? request.clientFingerprint().trim() : "";
+        String fpPreview = rawFp.length() > 8 ? rawFp.substring(0, 8) : rawFp;
+        String devName = request.deviceName() != null && !request.deviceName().isBlank() ? request.deviceName() : "Nearby Device";
+        String platform = httpRequest.getHeader("User-Agent");
+        if (platform == null || platform.isBlank()) platform = "Android";
+
+        if (webSocketHandler != null) {
+            Map<String, Object> eventData = new HashMap<>();
+            eventData.put("event", "lan_pairing_request");
+            eventData.put("requestId", requestId);
+            eventData.put("deviceName", devName);
+            eventData.put("platform", platform);
+            eventData.put("fingerprint", fpPreview);
+            eventData.put("timeoutSeconds", 45);
+            webSocketHandler.broadcastToAll(eventData);
+        }
+
+        sendLinuxDesktopNotification(devName, platform, fpPreview);
+
+        try {
+            LanPairingDecision decision = future.get(45, TimeUnit.SECONDS);
+            if (decision != null && Boolean.TRUE.equals(decision.approved())) {
+                String hostKey = decision.masterKey();
+                if ((request.scannerMasterKey() == null || request.scannerMasterKey().isBlank())
+                        && hostKey != null && !hostKey.isBlank()) {
+                    request = new DevicePairRequest(
+                            request.userCode(),
+                            hostKey,
+                            request.deviceName(),
+                            request.deviceType(),
+                            request.clientFingerprint()
+                    );
+                }
+                return pairAndMergeDevices(caller, request, httpRequest, httpResponse);
+            } else {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "Pairing rejected on desktop."));
+            }
+        } catch (TimeoutException e) {
+            log.info("LAN pairing request {} timed out after 45s", requestId);
+            if (webSocketHandler != null) {
+                Map<String, Object> timeoutData = new HashMap<>();
+                timeoutData.put("event", "lan_pairing_timeout");
+                timeoutData.put("requestId", requestId);
+                webSocketHandler.broadcastToAll(timeoutData);
+            }
+            return ResponseEntity.status(HttpStatus.REQUEST_TIMEOUT)
+                    .body(Map.of("error", "Pairing request timed out."));
+        } catch (Exception e) {
+            log.warn("LAN pairing request {} error: {}", requestId, e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Pairing failed: " + e.getMessage()));
+        } finally {
+            pendingPairingRequests.remove(requestId);
+        }
+    }
+
+    @PostMapping("/api/auth/device/pair/{requestId}/decision")
+    public ResponseEntity<?> decidePairing(@PathVariable String requestId,
+                                           @RequestBody(required = false) LanPairingDecision body,
+                                           HttpServletRequest httpRequest) {
+        if (!isLocalhost(httpRequest)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Decision endpoint is localhost-only"));
+        }
+        CompletableFuture<LanPairingDecision> future = pendingPairingRequests.remove(requestId);
+        if (future == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", "Pairing request not found or expired"));
+        }
+        boolean approved = body != null && Boolean.TRUE.equals(body.approved());
+        future.complete(body != null ? body : new LanPairingDecision(false, null));
+        return ResponseEntity.ok(Map.of("status", "ok", "approved", approved));
+    }
+
+    public Map<String, CompletableFuture<LanPairingDecision>> getPendingPairingRequests() {
+        return pendingPairingRequests;
+    }
+
+    private boolean isLocalhost(HttpServletRequest request) {
+        String addr = request.getRemoteAddr();
+        return "127.0.0.1".equals(addr) || "0:0:0:0:0:0:0:1".equals(addr) || "::1".equals(addr);
+    }
+
+    private void sendLinuxDesktopNotification(String devName, String platform, String fpPreview) {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        if (os.contains("linux")) {
+            try {
+                String title = "Incoming Offline Pairing Request";
+                String body = devName + " (" + platform + ") wants to pair over LAN.\nFingerprint: " + fpPreview;
+                new ProcessBuilder("notify-send", "-u", "critical", "-t", "45000", title, body).start();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @PostMapping({"/api/auth/device/approve", "/api/auth/device/claim", "/api/auth/device/connect"})
@@ -179,11 +308,13 @@ public class AuthController {
                                                                   @Valid @RequestBody DevicePairRequest request,
                                                                   HttpServletRequest httpRequest,
                                                                   HttpServletResponse httpResponse) {
-        if (caller == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "authentication required to pair device");
-        }
         String ip = clientIp(httpRequest);
         String platform = httpRequest.getHeader("User-Agent");
+        if (caller == null) {
+            DevicePairResponse response = auth.pairNewcomerDevice(request, ip, platform);
+            setSessionCookie(httpResponse, httpRequest, response.token());
+            return ResponseEntity.ok(response);
+        }
         String token = extractBearerToken(httpRequest);
         DevicePairResponse response = auth.pairDeviceWithCode(caller.userId(), caller.deviceId(), token, request, ip, platform);
         setSessionCookie(httpResponse, httpRequest, response.token());

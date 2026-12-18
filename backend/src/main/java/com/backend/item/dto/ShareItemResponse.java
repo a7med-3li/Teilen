@@ -17,9 +17,14 @@ public record ShareItemResponse(
          * A signed link to the bytes, for the cases a browser cannot send a token on: an inline
          * image preview, a PDF opened in a new tab. Null for text and links.
          */
-        String blobUrl) {
+        String blobUrl,
+        /** Client-supplied UUID v4 for cross-transport deduplication. */
+        String messageId) {
 
     public static ShareItemResponse from(ShareItem item, String blobUrl) {
+        String msgId = (item.getClientMessageId() != null && !item.getClientMessageId().isBlank())
+                ? item.getClientMessageId()
+                : item.getId().toString();
         return new ShareItemResponse(
                 item.getId(),
                 item.getSessionId(),
@@ -29,6 +34,7 @@ public record ShareItemResponse(
                 item.getSizeBytes(),
                 item.getCreatedAt(),
                 item.getExpiresAt(),
-                item.hasBlob() ? blobUrl : null);
+                item.hasBlob() ? blobUrl : null,
+                msgId);
     }
 }

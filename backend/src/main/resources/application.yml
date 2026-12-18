@@ -39,6 +39,7 @@ logging:
     com.backend: DEBUG
 
 teilen:
+  mode: ${TEILEN_MODE:cloud}
   auth:
     # how long a pairing request stays answerable, and how often the waiting side should ask
     pairing-ttl-seconds: 300

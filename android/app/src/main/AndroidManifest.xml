@@ -4,11 +4,39 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Bluetooth LE Nearby Discovery & Local-Only Wi-Fi Hotspot Negotiation -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="tiramisu" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADVERTISE"
+        tools:targetApi="s" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:targetApi="s" />
+
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -31,7 +59,7 @@
 
         <!-- manual path: open the app, paste, send -->
         <activity
-            android:name=".MainActivity"
+            android:name=".ui.main.MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTop">
@@ -47,15 +75,25 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".ui.main.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- everything this account has shared, read back on the phone -->
         <activity
-            android:name=".FeedActivity"
+            android:name=".ui.feed.FeedActivity"
             android:exported="false"
             android:label="@string/feed_title" />
 
         <!-- one shared image, full screen; the tap target that closes it is the whole screen -->
         <activity
-            android:name=".ImageViewActivity"
+            android:name=".ui.share.ImageViewActivity"
             android:exported="false"
             android:theme="@style/Theme.Teilen.Share" />
 
@@ -65,7 +103,7 @@
             QR library needed — the scanning is the camera app's job.
         -->
         <activity
-            android:name=".PairActivity"
+            android:name=".ui.pair.PairActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/app_name"
@@ -82,7 +120,7 @@
 
         <!-- Zero-Friction Headless Share Sheet Receiver: no UI, silent background dispatch -->
         <activity
-            android:name=".ShareReceiverActivity"
+            android:name=".ui.share.ShareReceiverActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -113,19 +151,42 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity-alias
+            android:name=".ShareReceiverActivity"
+            android:targetActivity=".ui.share.ShareReceiverActivity"
+            android:exported="true">
+            <intent-filter android:priority="10">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="com.teilen.app.category.DIRECT_SHARE" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:priority="10">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="com.teilen.app.category.DIRECT_SHARE" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="Send to Teilen">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
         <!--
             the actual upload, kept alive without a window so a big file finishes even after the
             share sheet is gone; starts the moment a share is dispatched and posts its progress
             to the notification shade.
         -->
         <service
-            android:name=".TransferService"
+            android:name=".service.TransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
         <!-- "Copy to Teilen" in the selection toolbar of every app on the phone -->
         <activity
-            android:name=".ProcessTextActivity"
+            android:name=".ui.share.ProcessTextActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/process_text_label"
@@ -139,7 +200,7 @@
         </activity>
         <!-- "Send" on the notification that appears after you copy something -->
         <activity
-            android:name=".SendClipboardActivity"
+            android:name=".ui.share.SendClipboardActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
@@ -149,7 +210,7 @@
 
         <!-- 1-tap trampoline capture for Android 10+ clipboard access -->
         <activity
-            android:name=".ClipboardCaptureActivity"
+            android:name=".ui.share.ClipboardCaptureActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
@@ -159,12 +220,18 @@
 
         <!-- watches the clipboard so a copy can be offered to Teilen; it never sends by itself -->
         <service
-            android:name=".ClipboardWatchService"
+            android:name=".service.ClipboardWatchService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Offers a one-tap action to send text the user just copied to their own server" />
         </service>
+
+        <!-- Owns BLE discovery, pairing handshakes, local network creation, and persistent offline link lifecycle -->
+        <service
+            android:name=".service.PairingSessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

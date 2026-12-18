@@ -1,10 +1,8 @@
 package com.backend.auth.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record DevicePairRequest(
-        @NotBlank(message = "userCode must not be blank")
         @Size(max = 20, message = "userCode too long")
         String userCode,
 

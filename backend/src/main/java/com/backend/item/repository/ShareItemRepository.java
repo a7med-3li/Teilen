@@ -31,6 +31,10 @@ public interface ShareItemRepository extends JpaRepository<ShareItem, UUID> {
 
     Optional<ShareItem> findByIdAndUserId(UUID id, UUID userId);
 
+    Optional<ShareItem> findFirstByUserIdAndClientMessageId(UUID userId, String clientMessageId);
+
+    Optional<ShareItem> findFirstBySessionIdAndClientMessageId(UUID sessionId, String clientMessageId);
+
     /** the sweep looks at everyone at once; broadcasting is sorted out per owner afterwards */
     List<ShareItem> findByExpiresAtLessThanEqual(Instant now);
 

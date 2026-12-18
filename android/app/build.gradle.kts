@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
 import java.util.Properties
 
-
 val keystorePropertiesFile: File? = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile?.exists() == true) {
@@ -11,8 +10,8 @@ val keystoreProperties = Properties().apply {
 }
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
 }
 
 android {
@@ -48,6 +47,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("release")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -76,17 +79,16 @@ kotlin {
 
 // libsodium (bundles the native .so for every ABI) and its JNA bridge; JNA also ships as an aar
 // on Android. Everything else is still the platform: EditText and HttpURLConnection — plus the
-// libwebrtc stack and an OkHttp WebSocket for the direct LAN fast-path (Phase 4).
+// libwebrtc stack and an OkHttp WebSocket for the direct LAN fast-path.
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation(libs.androidx.core.ktx)
     implementation("com.goterl:lazysodium-android:5.2.0@aar")
-    implementation("net.java.dev.jna:jna:5.17.0@aar") // or 5.18.1@aar
-    // official libwebrtc Android build (the org.webrtc:google-webrtc artifact died with JCenter):
-    // PeerConnection + DataChannel for the local fast-path
-    implementation("io.getstream:stream-webrtc-android:1.3.8") // 1.3.x+ supports 16 KB pages
-    // the signaling socket only; the data channel carries the actual bytes
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // Google Play In-App Updates API
-    implementation("com.google.android.play:app-update:2.1.0")
-    implementation("com.google.android.play:app-update-ktx:2.1.0")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation(libs.stream.webrtc.android)
+    implementation(libs.okhttp)
+    implementation(libs.play.app.update)
+    implementation(libs.play.app.update.ktx)
+    implementation(libs.androidx.work.runtime.ktx)
+
+    testImplementation(libs.junit)
 }

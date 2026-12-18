@@ -382,6 +382,31 @@
         </form>
         <p id="modal-approve-status" class="panel-status" hidden></p>
 
+        <!-- Section: Active Offline Session & Routing Controls -->
+        <div id="modal-offline-session-banner" class="modal-devices-section" style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;" hidden>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                <div style="font-size: 12px; color: #34d399; font-weight: 600;">
+                    ● <span id="offline-session-banner-text">Offline LAN active</span>
+                </div>
+                <button type="button" id="btn-disconnect-offline-link" class="btn-device-disconnect" style="padding: 4px 10px; font-size: 11px;">Disconnect</button>
+            </div>
+        </div>
+
+        <!-- Section: Nearby Discovered Devices (LAN & BLE) -->
+        <div id="modal-nearby-section" class="modal-devices-section" hidden>
+            <div class="modal-devices-head">
+                <h4 id="modal-nearby-title" class="modal-section-title">Nearby Devices</h4>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <select id="routing-target-mode" title="Multi-device routing mode" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #CBD5E1; border-radius: 6px; padding: 2px 6px; font-size: 10.5px;">
+                        <option value="ALL_CONNECTED_DEVICES">All Connected Devices</option>
+                        <option value="ACTIVE_DEVICE_ONLY">Active Device Only</option>
+                    </select>
+                    <span id="modal-nearby-indicator" class="panel-status-subtle" style="font-size: 11px; color: #94A3B8;">● Scanning BLE &amp; LAN…</span>
+                </div>
+            </div>
+            <ul id="modal-nearby-list" class="modal-devices-list" style="margin-top: 8px;"></ul>
+        </div>
+
         <!-- Bottom Section — Connected Devices -->
         <div class="modal-devices-section">
             <div class="modal-devices-head">
@@ -412,6 +437,26 @@
                 <button type="submit" class="submit-btn" data-i18n="btn_apply">Apply</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- Modal: Incoming Offline Pairing Request -->
+<div id="modal-lan-pairing" class="modal-veil modal-backdrop" hidden>
+    <div class="modal-panel" style="max-width: 440px; text-align: left;">
+        <h3 id="lan-pairing-title" style="margin: 0; font-size: 18px; font-weight: 700; color: var(--text-primary, #fff);">Incoming Offline Pairing Request</h3>
+        <p id="lan-pairing-body" class="modal-desc" style="margin: 12px 0 6px; font-size: 14px; color: var(--text-secondary, #cbd5e1); line-height: 1.5;">
+            <strong id="lan-pairing-devname">Nearby Device</strong> (<span id="lan-pairing-platform">Android</span>) wants to pair over LAN.
+        </p>
+        <p style="margin: 0 0 16px; font-size: 12px; color: var(--text-dim, #94a3b8);">
+            Fingerprint: <code id="lan-pairing-fp" style="background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 4px; font-family: monospace; color: #38bdf8;"></code>
+        </p>
+        <div style="margin: 12px 0 20px; font-size: 13px; color: var(--accent, #38bdf8); font-weight: 500;">
+            Auto-rejecting in <span id="lan-pairing-countdown" style="font-weight: 700; font-variant-numeric: tabular-nums;">45</span>s
+        </div>
+        <div class="modal-actions" style="display: flex; gap: 12px; justify-content: flex-end;">
+            <button type="button" id="lan-pairing-reject-btn" class="btn-subtle" style="background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; padding: 8px 16px; font-weight: 600; cursor: pointer;">Reject</button>
+            <button type="button" id="lan-pairing-accept-btn" class="submit-btn" style="background: #0284c7; color: white; border: none; border-radius: 6px; padding: 8px 18px; font-weight: 600; cursor: pointer;">Accept</button>
+        </div>
     </div>
 </div>
 

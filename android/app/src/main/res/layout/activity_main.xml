@@ -1175,6 +1175,82 @@
                             android:text="@string/watch_hint" />
                     </LinearLayout>
 
+                    <!-- Offline & Multi-Device Routing Settings Card -->
+                    <LinearLayout
+                        android:id="@+id/card_offline_routing"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            style="@style/Text.Section"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="OFFLINE &amp; ROUTING" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                style="@style/Text.Caption"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Delivery target" />
+
+                            <Button
+                                android:id="@+id/btn_acct_routing_mode"
+                                style="@style/Button.Outline"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minHeight="36dp"
+                                android:paddingHorizontal="12dp"
+                                android:text="All Connected Devices"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                style="@style/Text.Caption"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Hotspot idle timeout" />
+
+                            <Button
+                                android:id="@+id/btn_acct_idle_timeout"
+                                style="@style/Button.Outline"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minHeight="36dp"
+                                android:paddingHorizontal="12dp"
+                                android:text="60 min"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btn_acct_disconnect_offline"
+                            style="@style/Button.Outline"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Disconnect Offline Link"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
                     <!-- Backend Configuration Card -->
                     <LinearLayout
                         android:id="@+id/card_server"

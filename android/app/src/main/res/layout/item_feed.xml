@@ -39,7 +39,7 @@
                 android:textStyle="bold" />
 
             <!-- Countdown Ring -->
-            <com.teilen.app.CountdownRingView
+            <com.teilen.app.ui.components.CountdownRingView
                 android:id="@+id/feed_ring"
                 android:layout_width="16dp"
                 android:layout_height="16dp"

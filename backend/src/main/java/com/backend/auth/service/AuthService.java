@@ -15,6 +15,8 @@ import com.backend.auth.entity.Device;
 import com.backend.auth.entity.PairingRequest;
 import com.backend.auth.entity.User;
 import com.backend.auth.enums.DeviceType;
+import com.backend.auth.enums.PairingStatus;
+import com.backend.lan.LanDiscoveryService;
 import com.backend.auth.repository.DeviceRepository;
 import com.backend.auth.repository.PairingRequestRepository;
 import com.backend.auth.repository.UserRepository;
@@ -63,6 +65,12 @@ public class AuthService {
     private final ShareItemWebSocketHandler webSocketHandler;
     private final EntityManager entityManager;
     private final com.backend.admin.service.TelemetryService telemetryService;
+    @Autowired(required = false)
+    private LanDiscoveryService lanDiscoveryService;
+
+    public void setLanDiscoveryService(LanDiscoveryService lanDiscoveryService) {
+        this.lanDiscoveryService = lanDiscoveryService;
+    }
 
     @Autowired
     public AuthService(UserRepository users,
@@ -285,6 +293,9 @@ public class AuthService {
         }
 
         String formatted = Tokens.formatUserCode(userCode);
+        if (lanDiscoveryService != null) {
+            lanDiscoveryService.setActiveUserCode(formatted, request.getExpiresAt());
+        }
         return new PairingStartResponse(deviceCode, formatted,
                 pairingTtl.toSeconds(),
                 pollInterval.toSeconds(),
@@ -355,6 +366,9 @@ public class AuthService {
         }
 
         String formatted = Tokens.formatUserCode(userCode);
+        if (lanDiscoveryService != null) {
+            lanDiscoveryService.setActiveUserCode(formatted, request.getExpiresAt());
+        }
         return new HostInviteResponse(
                 formatted,
                 deviceCode,
@@ -678,7 +692,7 @@ public class AuthService {
                                                  DevicePairRequest request, String ipAddress, String platform) {
         String compact = Tokens.extractAndNormalizeUserCode(request.userCode());
         if (compact.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no pairing code given");
+            return pairDirectLanDeviceWithCaller(callerUserId, callerDeviceId, callerToken, request, ipAddress, platform);
         }
         PairingRequest pr = pairings.findByUserCodeHash(Tokens.hash(compact))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "unknown_pairing_code"));
@@ -795,6 +809,207 @@ public class AuthService {
         }
 
         return new DevicePairResponse(callerToken, finalUserId, masterKey);
+    }
+
+    @Transactional
+    public DevicePairResponse pairNewcomerDevice(DevicePairRequest request, String ipAddress, String platform) {
+        String compact = Tokens.extractAndNormalizeUserCode(request.userCode());
+        if (compact.isBlank()) {
+            return pairDirectLanDevice(request, ipAddress, platform);
+        }
+        PairingRequest pr = pairings.findByUserCodeHash(Tokens.hash(compact))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "unknown_pairing_code"));
+
+        Instant now = Instant.now();
+        if (pr.isExpired(now)) {
+            pairings.delete(pr);
+            throw new ResponseStatusException(HttpStatus.GONE, "pairing code expired");
+        }
+
+        UUID userId = pr.getUserId();
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid pairing request state");
+        }
+
+        String masterKey = pr.getKeyPackage();
+        if ((masterKey == null || masterKey.isBlank()) && request.scannerMasterKey() != null) {
+            masterKey = request.scannerMasterKey();
+        }
+
+        UUID newDeviceId = UUID.randomUUID();
+        String newToken = Tokens.newToken();
+        DeviceType devType = DeviceType.PHONE;
+        if (request.deviceType() != null) {
+            try {
+                devType = DeviceType.valueOf(request.deviceType().toUpperCase());
+            } catch (Exception ignored) {
+            }
+        }
+        String devName = request.deviceName() != null && !request.deviceName().isBlank()
+                ? request.deviceName() : "Phone";
+
+        String devPub = pr.getDevicePublicKey();
+        Device device = new Device(newDeviceId, userId, devType, devName,
+                Tokens.hash(newToken), devPub, ipAddress, platform, request.clientFingerprint(), now);
+        devices.save(device);
+
+        pr.approve(newDeviceId, newToken, now);
+        pr.setKeyPackage(masterKey);
+        pairings.save(pr);
+        if (lanDiscoveryService != null) {
+            lanDiscoveryService.clearActiveUserCode();
+        }
+
+        if (telemetryService != null) {
+            telemetryService.recordDevicePaired(userId, "DESKTOP", devType.name(),
+                    devices.findByUserIdOrderByCreatedAtAsc(userId).size(), platform);
+        }
+
+        if (webSocketHandler != null) {
+            webSocketHandler.broadcast(userId, ShareItemEvent.syncAll());
+        }
+
+        return new DevicePairResponse(newToken, userId, masterKey);
+    }
+
+    @Transactional
+    public DevicePairResponse pairDirectLanDevice(DevicePairRequest request, String ipAddress, String platform) {
+        Instant now = Instant.now();
+
+        // Check if there is an active pending pairing request
+        PairingRequest activePr = pairings.findAll().stream()
+                .filter(p -> !p.isExpired(now) && p.getStatus() == PairingStatus.PENDING)
+                .findFirst()
+                .orElse(null);
+
+        UUID userId = null;
+        String masterKey = null;
+
+        if (activePr != null && activePr.getUserId() != null) {
+            userId = activePr.getUserId();
+            masterKey = activePr.getKeyPackage();
+        } else {
+            User primaryUser = users.findAll().stream().findFirst().orElse(null);
+            if (primaryUser == null) {
+                UUID newUserId = UUID.randomUUID();
+                String username = "vault" + newUserId.toString().substring(0, 6);
+                primaryUser = new User(newUserId, username, "Teilen Vault", "N/A", now);
+                users.save(primaryUser);
+            }
+            userId = primaryUser.getId();
+        }
+
+        if ((masterKey == null || masterKey.isBlank()) && request.scannerMasterKey() != null) {
+            masterKey = request.scannerMasterKey();
+        }
+
+        UUID newDeviceId = UUID.randomUUID();
+        String newToken = Tokens.newToken();
+        DeviceType devType = DeviceType.PHONE;
+        if (request.deviceType() != null) {
+            try {
+                devType = DeviceType.valueOf(request.deviceType().toUpperCase());
+            } catch (Exception ignored) {
+            }
+        }
+        String devName = request.deviceName() != null && !request.deviceName().isBlank()
+                ? request.deviceName() : "Phone";
+
+        String devPub = activePr != null ? activePr.getDevicePublicKey() : null;
+        Device device = null;
+        if (request.clientFingerprint() != null && !request.clientFingerprint().isBlank()) {
+            device = devices.findFirstByUserIdAndClientFingerprint(userId, request.clientFingerprint()).orElse(null);
+        }
+        if (device != null) {
+            device.setTokenHash(Tokens.hash(newToken));
+            device.setLastSeenAt(now);
+            if (ipAddress != null && !ipAddress.isBlank()) {
+                device.setIpAddress(clean(ipAddress, 80));
+            }
+            if (platform != null && !platform.isBlank()) {
+                device.setPlatform(clean(platform, 160));
+            }
+        } else {
+            device = new Device(newDeviceId, userId, devType, devName,
+                    Tokens.hash(newToken), devPub, ipAddress, platform, request.clientFingerprint(), now);
+        }
+        devices.save(device);
+
+        if (activePr != null) {
+            if (activePr.getUserId() == null) {
+                activePr.setUserId(userId);
+            }
+            activePr.approve(newDeviceId, newToken, now);
+            if (masterKey != null) {
+                activePr.setKeyPackage(masterKey);
+            }
+            pairings.save(activePr);
+        }
+        if (lanDiscoveryService != null) {
+            lanDiscoveryService.clearActiveUserCode();
+        }
+
+        if (telemetryService != null) {
+            telemetryService.recordDevicePaired(userId, "DESKTOP", devType.name(),
+                    devices.findByUserIdOrderByCreatedAtAsc(userId).size(), platform);
+        }
+
+        if (webSocketHandler != null) {
+            webSocketHandler.broadcast(userId, ShareItemEvent.syncAll());
+        }
+
+        log.info("Successfully paired newcomer LAN device {} ({}) to user {}", devName, devType, userId);
+        return new DevicePairResponse(newToken, userId, masterKey);
+    }
+
+    @Transactional
+    public DevicePairResponse pairDirectLanDeviceWithCaller(UUID callerUserId, UUID callerDeviceId, String callerToken,
+                                                            DevicePairRequest request, String ipAddress, String platform) {
+        Instant now = Instant.now();
+        UUID newDeviceId = UUID.randomUUID();
+        String newToken = Tokens.newToken();
+        DeviceType devType = DeviceType.PHONE;
+        if (request.deviceType() != null) {
+            try {
+                devType = DeviceType.valueOf(request.deviceType().toUpperCase());
+            } catch (Exception ignored) {
+            }
+        }
+        String devName = request.deviceName() != null && !request.deviceName().isBlank()
+                ? request.deviceName() : "Phone";
+
+        Device device = null;
+        if (request.clientFingerprint() != null && !request.clientFingerprint().isBlank()) {
+            device = devices.findFirstByUserIdAndClientFingerprint(callerUserId, request.clientFingerprint()).orElse(null);
+        }
+        if (device != null) {
+            device.setTokenHash(Tokens.hash(newToken));
+            device.setLastSeenAt(now);
+            if (ipAddress != null && !ipAddress.isBlank()) {
+                device.setIpAddress(clean(ipAddress, 80));
+            }
+            if (platform != null && !platform.isBlank()) {
+                device.setPlatform(clean(platform, 160));
+            }
+        } else {
+            device = new Device(newDeviceId, callerUserId, devType, devName,
+                    Tokens.hash(newToken), null, ipAddress, platform, request.clientFingerprint(), now);
+        }
+        devices.save(device);
+
+        String masterKey = request.scannerMasterKey();
+
+        if (telemetryService != null) {
+            telemetryService.recordDevicePaired(callerUserId, "DESKTOP", devType.name(),
+                    devices.findByUserIdOrderByCreatedAtAsc(callerUserId).size(), platform);
+        }
+
+        if (webSocketHandler != null) {
+            webSocketHandler.broadcast(callerUserId, ShareItemEvent.syncAll());
+        }
+
+        log.info("Successfully paired direct LAN device {} to caller user {}", devName, callerUserId);
+        return new DevicePairResponse(newToken, callerUserId, masterKey);
     }
     private SessionResponse pairDevice(User user, DeviceType type, String rawDeviceName,
                                        String devicePublicKey, String ipAddress, String platform, Instant now) {

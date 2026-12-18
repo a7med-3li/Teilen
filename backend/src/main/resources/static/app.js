@@ -480,6 +480,16 @@
     const modalDevicesList = el('modal-devices-list');
     const modalDisconnectOthersBtn = el('modal-disconnect-others-btn');
 
+    // Desktop Mode & LAN Elements
+    const desktopLanBadge = el('desktop-lan-badge');
+    const desktopLanIp = el('desktop-lan-ip');
+    const modalNearbySection = el('modal-nearby-section');
+    const modalNearbyList = el('modal-nearby-list');
+    const desktopDownloadRow = el('desktop-download-row');
+
+    let isDesktopMode = false;
+    let desktopLanInfo = null;
+
     // Hero Pairing Card Elements
     const heroPairingCard = el('hero-pairing-card');
     const heroPairCode = el('hero-pair-code');
@@ -499,6 +509,7 @@
 
     /** id -> {item, element, ttl, ring} */
     const cards = new Map();
+    const seenMessageIds = new Map(); // messageId -> card id
     let socket = null;
     let retryDelay = 1000;
     let pollTimer = null;
@@ -712,12 +723,16 @@
     function openModal(modal) {
         if (!modal) return;
         modal.hidden = false;
+        if (modal === modalPairPhone) {
+            startNearbyScanning();
+        }
     }
     function closeModal(modal) {
         if (!modal) return;
         modal.hidden = true;
         if (modal === modalPairPhone) {
             clearInterval(pairTimer);
+            stopNearbyScanning();
         }
     }
 
@@ -1060,8 +1075,21 @@
         }
     }
 
+    function generateMessageId() {
+        if (window.crypto && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+            const r = Math.random() * 16 | 0;
+            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+        });
+    }
+
     function upsert(item, isNew) {
         if (cards.has(item.id)) return;
+        const msgKey = item.messageId || item.id;
+        if (msgKey && seenMessageIds.has(msgKey)) return;
+        if (msgKey) seenMessageIds.set(msgKey, item.id);
 
         const li = document.createElement('li');
         li.className = 'card' + (isNew ? ' new' : '');
@@ -1205,7 +1233,7 @@
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'btn-head-action danger';
-        delBtn.innerHTML = `<span>✕</span>`;
+        delBtn.innerHTML = `<span>🗑</span>`;
         delBtn.title = t('btn_delete');
         delBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -1247,16 +1275,6 @@
 
         // 1. Extend +1h & Custom TTL
         if (!isLan) {
-            const optExtend = document.createElement('button');
-            optExtend.type = 'button';
-            optExtend.className = 'card-menu-item';
-            optExtend.innerHTML = `<span>⏳</span> <span>${t('btn_extend_1h_menu')}</span>`;
-            optExtend.addEventListener('click', (e) => {
-                e.stopPropagation();
-                dropdown.hidden = true;
-                extendItem(item.id);
-            });
-            dropdown.append(optExtend);
 
             const optCustomTtl = document.createElement('button');
             optCustomTtl.type = 'button';
@@ -1505,6 +1523,8 @@
     function remove(id) {
         const entry = cards.get(id);
         if (!entry) return;
+        const msgKey = entry.item && (entry.item.messageId || entry.item.id);
+        if (msgKey) seenMessageIds.delete(msgKey);
         cards.delete(id);
         entry.element.classList.add('leaving');
         setTimeout(() => {
@@ -1573,11 +1593,14 @@
         toast('Encrypting & sending…', 'info');
 
         const type = isUrl(content) ? 'LINK' : 'TEXT';
-        const response = await postJson(API, {
+        const messageId = generateMessageId();
+        const endpoint = isDesktopMode ? '/api/transport/send' : API;
+        const response = await postJson(endpoint, {
             content,
             type,
             ttlSeconds: selectedTtlSeconds,
-            sessionId: currentSessionId
+            sessionId: currentSessionId,
+            messageId
         });
 
         if (response.ok) {
@@ -1619,6 +1642,7 @@
         const body = new FormData();
         body.append('file', file);
         body.append('ttlSeconds', selectedTtlSeconds);
+        body.append('messageId', generateMessageId());
         if (currentSessionId) {
             body.append('sessionId', currentSessionId);
         }
@@ -1843,6 +1867,14 @@
                 stopSocket();
                 showPairing();
                 toast('This device was disconnected', 'info');
+            } else if (event.event === 'lan_pairing_request') {
+                showPairingApprovalDialog(event);
+            } else if (event.event === 'lan_pairing_timeout') {
+                dismissPairingApprovalDialog(event.requestId);
+            } else if (event.event === 'offline_link_state') {
+                renderOfflineLinkBanner(event);
+            } else if (event.event === 'offline_idle_warning') {
+                toast(`Offline hotspot idle for ${event.idleMinutes || 60} min — disconnecting soon unless kept active.`, 'warn', 8000);
             }
         });
 
@@ -1876,6 +1908,115 @@
             try {
                 old.close();
             } catch (_) {}
+        }
+    }
+
+    let activeLanPairingRequestId = null;
+    let lanPairingCountdownTimer = null;
+
+    function showPairingApprovalDialog(data) {
+        if (!data || !data.requestId) return;
+        activeLanPairingRequestId = data.requestId;
+
+        const modal = document.getElementById('modal-lan-pairing');
+        const devNameEl = document.getElementById('lan-pairing-devname');
+        const platformEl = document.getElementById('lan-pairing-platform');
+        const fpEl = document.getElementById('lan-pairing-fp');
+        const countdownEl = document.getElementById('lan-pairing-countdown');
+        const acceptBtn = document.getElementById('lan-pairing-accept-btn');
+        const rejectBtn = document.getElementById('lan-pairing-reject-btn');
+
+        if (!modal) return;
+
+        const devName = data.deviceName || 'Nearby Device';
+        const plat = data.platform || 'Android';
+        const fp = data.fingerprint || '';
+
+        if (devNameEl) devNameEl.textContent = devName;
+        if (platformEl) platformEl.textContent = plat;
+        if (fpEl) fpEl.textContent = fp;
+
+        let secondsRemaining = data.timeoutSeconds || 45;
+        if (countdownEl) countdownEl.textContent = secondsRemaining;
+
+        clearInterval(lanPairingCountdownTimer);
+        lanPairingCountdownTimer = setInterval(() => {
+            secondsRemaining--;
+            if (countdownEl) {
+                countdownEl.textContent = Math.max(0, secondsRemaining);
+            }
+            if (secondsRemaining <= 0) {
+                clearInterval(lanPairingCountdownTimer);
+                closeModal(modal);
+                activeLanPairingRequestId = null;
+            }
+        }, 1000);
+
+        if (acceptBtn) {
+            acceptBtn.onclick = async () => {
+                clearInterval(lanPairingCountdownTimer);
+                closeModal(modal);
+                const reqId = activeLanPairingRequestId;
+                activeLanPairingRequestId = null;
+                let masterB64 = null;
+                try {
+                    const master = await TeilenCrypto.getMasterKey();
+                    masterB64 = master ? TeilenCrypto.b64(master) : null;
+                } catch (_) {}
+                await sendPairingDecision(reqId, true, masterB64);
+            };
+        }
+
+        if (rejectBtn) {
+            rejectBtn.onclick = async () => {
+                clearInterval(lanPairingCountdownTimer);
+                closeModal(modal);
+                const reqId = activeLanPairingRequestId;
+                activeLanPairingRequestId = null;
+                await sendPairingDecision(reqId, false);
+            };
+        }
+
+        openModal(modal);
+
+        try {
+            if ('Notification' in window) {
+                if (Notification.permission === 'granted') {
+                    new Notification('Incoming Offline Pairing Request', {
+                        body: `${devName} (${plat}) wants to pair over LAN.`
+                    });
+                } else if (Notification.permission !== 'denied') {
+                    Notification.requestPermission().then(p => {
+                        if (p === 'granted') {
+                            new Notification('Incoming Offline Pairing Request', {
+                                body: `${devName} (${plat}) wants to pair over LAN.`
+                            });
+                        }
+                    });
+                }
+            }
+        } catch (_) {}
+    }
+
+    function dismissPairingApprovalDialog(requestId) {
+        if (!requestId || activeLanPairingRequestId === requestId) {
+            clearInterval(lanPairingCountdownTimer);
+            const modal = document.getElementById('modal-lan-pairing');
+            closeModal(modal);
+            activeLanPairingRequestId = null;
+        }
+    }
+
+    async function sendPairingDecision(requestId, approved, masterKey = null) {
+        if (!requestId) return;
+        try {
+            await fetch(`/api/auth/device/pair/${encodeURIComponent(requestId)}/decision`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ approved, masterKey })
+            });
+        } catch (e) {
+            console.warn('Failed to send pairing decision:', e);
         }
     }
 
@@ -2405,11 +2546,311 @@
         });
     }
 
+    async function checkDesktopMode() {
+        try {
+            const res = await fetch('/api/lan/info');
+            if (res.ok) {
+                const info = await res.json();
+                desktopLanInfo = info;
+                isDesktopMode = (info.mode === 'desktop');
+                if (isDesktopMode) {
+                    if (desktopLanBadge) {
+                        desktopLanBadge.hidden = false;
+                        const ip = (info.localIps && info.localIps.length > 0) ? info.localIps[0] : '127.0.0.1';
+                        if (desktopLanIp) desktopLanIp.textContent = ip;
+                    }
+                    if (modalNearbySection) modalNearbySection.hidden = false;
+                    if (desktopDownloadRow) desktopDownloadRow.hidden = true;
+                    renderNearbyPeers(info.peers || []);
+                } else {
+                    if (desktopLanBadge) desktopLanBadge.hidden = true;
+                    if (modalNearbySection) modalNearbySection.hidden = true;
+                    if (desktopDownloadRow) desktopDownloadRow.hidden = false;
+                }
+            }
+        } catch (e) {
+            console.debug('LAN info check skipped', e);
+        }
+    }
+
+    let nearbyPollTimer = null;
+    const offlineSessionBanner = el('modal-offline-session-banner');
+    const offlineSessionBannerText = el('offline-session-banner-text');
+    const btnDisconnectOfflineLink = el('btn-disconnect-offline-link');
+    const routingTargetModeSelect = el('routing-target-mode');
+
+    function renderOfflineLinkBanner(state) {
+        if (!offlineSessionBanner) return;
+        if (state && state.active) {
+            offlineSessionBanner.hidden = false;
+            const peerLabel = state.peerDeviceName || 'Device';
+            const detail = state.mode === 'HOTSPOT' && state.ssid
+                ? `Offline Hotspot (${state.ssid}) active with ${peerLabel}`
+                : `Offline LAN active with ${peerLabel} (${state.lanIp || 'LAN'})`;
+            if (offlineSessionBannerText) offlineSessionBannerText.textContent = detail;
+        } else {
+            offlineSessionBanner.hidden = true;
+        }
+    }
+
+    async function refreshOfflineSessionState() {
+        if (!isDesktopMode) return;
+        try {
+            const [sessRes, setRes] = await Promise.allSettled([
+                fetch('/api/pairing/session/status').then(r => r.ok ? r.json() : null),
+                fetch('/api/transport/settings').then(r => r.ok ? r.json() : null)
+            ]);
+            if (sessRes.status === 'fulfilled' && sessRes.value) {
+                renderOfflineLinkBanner(sessRes.value);
+            }
+            if (setRes.status === 'fulfilled' && setRes.value && routingTargetModeSelect) {
+                routingTargetModeSelect.value = setRes.value.routingTargetMode || 'ALL_CONNECTED_DEVICES';
+            }
+        } catch (_) {}
+    }
+
+    if (btnDisconnectOfflineLink) {
+        btnDisconnectOfflineLink.addEventListener('click', async () => {
+            btnDisconnectOfflineLink.disabled = true;
+            try {
+                await fetch('/api/pairing/session/disconnect', { method: 'POST' });
+                toast('Offline link disconnected', 'info');
+                renderOfflineLinkBanner({ active: false });
+            } catch (_) {}
+            btnDisconnectOfflineLink.disabled = false;
+        });
+    }
+
+    if (routingTargetModeSelect) {
+        routingTargetModeSelect.addEventListener('change', async () => {
+            try {
+                await fetch('/api/transport/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ routingTargetMode: routingTargetModeSelect.value })
+                });
+                toast('Routing mode updated', 'info');
+            } catch (_) {}
+        });
+    }
+
+    async function startNearbyScanning() {
+        if (modalNearbySection) modalNearbySection.hidden = false;
+        try {
+            await fetch('/api/pairing/session/open', { method: 'POST' });
+        } catch (_) {}
+        await refreshOfflineSessionState();
+        await loadNearbyPeers();
+        clearInterval(nearbyPollTimer);
+        nearbyPollTimer = setInterval(loadNearbyPeers, 2500);
+    }
+
+    async function stopNearbyScanning() {
+        clearInterval(nearbyPollTimer);
+        nearbyPollTimer = null;
+        try {
+            await fetch('/api/pairing/session/close', { method: 'POST' });
+        } catch (_) {}
+    }
+
+    async function loadNearbyPeers() {
+        let lanPeers = [];
+        let blePeers = [];
+
+        try {
+            const [lanRes, bleRes] = await Promise.allSettled([
+                fetch('/api/lan/peers').then(r => r.ok ? r.json() : []),
+                fetch('/api/ble/peers').then(r => r.ok ? r.json() : [])
+            ]);
+            if (lanRes.status === 'fulfilled') lanPeers = lanRes.value || [];
+            if (bleRes.status === 'fulfilled') blePeers = bleRes.value || [];
+        } catch (e) {
+            console.debug('Could not load nearby peers', e);
+        }
+
+        renderNearbyPeers(lanPeers, blePeers);
+    }
+
+    function renderNearbyPeers(lanPeers, blePeers) {
+        if (!modalNearbyList || !modalNearbySection) return;
+        modalNearbyList.innerHTML = '';
+
+        // Merge and deduplicate peers by name
+        const merged = [];
+        const seenNames = new Set();
+
+        // Add LAN peers
+        if (Array.isArray(lanPeers)) {
+            for (const lp of lanPeers) {
+                const name = lp.deviceName || 'Teilen Peer';
+                seenNames.add(name.toLowerCase());
+                merged.push({
+                    type: 'lan',
+                    name: name,
+                    platform: lp.platform || 'LAN',
+                    meta: (lp.addresses && lp.addresses.length > 0) ? `${lp.addresses[0]}:${lp.port || 45890}` : 'LAN',
+                    raw: lp
+                });
+            }
+        }
+
+        // Add BLE peers
+        if (Array.isArray(blePeers)) {
+            for (const bp of blePeers) {
+                const name = bp.name || 'Nearby BLE Device';
+                const normName = name.toLowerCase();
+                const existing = merged.find(m => m.name.toLowerCase() === normName);
+                if (existing) {
+                    existing.type = 'combo';
+                    existing.bleAddress = bp.address;
+                    existing.blePath = bp.path;
+                    existing.rssi = bp.rssi;
+                } else {
+                    merged.push({
+                        type: 'ble',
+                        name: name,
+                        platform: bp.platform || 'Android',
+                        meta: `RSSI ${bp.rssi || -60} dBm`,
+                        bleAddress: bp.address,
+                        blePath: bp.path,
+                        rssi: bp.rssi,
+                        raw: bp
+                    });
+                }
+            }
+        }
+
+        if (merged.length === 0) {
+            const empty = document.createElement('li');
+            empty.className = 'modal-device-empty';
+            empty.style.cssText = 'padding: 8px 12px; color: #64748B; font-size: 11.5px; font-style: italic;';
+            empty.textContent = 'Scanning BLE & LAN for nearby Teilen devices…';
+            modalNearbyList.appendChild(empty);
+            return;
+        }
+
+        merged.forEach(peer => {
+            const li = document.createElement('li');
+            li.className = 'nearby-peer-item';
+
+            const infoDiv = document.createElement('div');
+            infoDiv.className = 'nearby-peer-info';
+
+            const headRow = document.createElement('div');
+            headRow.style.cssText = 'display: flex; align-items: center;';
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'nearby-peer-name';
+            nameSpan.textContent = peer.name;
+            headRow.appendChild(nameSpan);
+
+            const badgeSpan = document.createElement('span');
+            if (peer.type === 'combo') {
+                badgeSpan.className = 'badge-combo';
+                badgeSpan.textContent = '⚡ LAN + ᛒ BLE';
+            } else if (peer.type === 'ble') {
+                badgeSpan.className = 'badge-ble';
+                badgeSpan.textContent = 'ᛒ Nearby (BLE)';
+            } else {
+                badgeSpan.className = 'badge-lan';
+                badgeSpan.textContent = '⚡ LAN';
+            }
+            headRow.appendChild(badgeSpan);
+            infoDiv.appendChild(headRow);
+
+            const metaSpan = document.createElement('span');
+            metaSpan.className = 'nearby-peer-meta';
+            metaSpan.textContent = `${peer.platform} · ${peer.meta}`;
+            infoDiv.appendChild(metaSpan);
+
+            li.appendChild(infoDiv);
+
+            // Action / Pair button
+            const actionContainer = document.createElement('div');
+            actionContainer.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+
+            const statusLabel = document.createElement('span');
+            statusLabel.style.cssText = 'font-size: 11px; color: #38bdf8;';
+            statusLabel.hidden = true;
+            actionContainer.appendChild(statusLabel);
+
+            const pairBtn = document.createElement('button');
+            pairBtn.type = 'button';
+            pairBtn.className = 'btn-pair-peer';
+            pairBtn.textContent = 'Pair';
+
+            pairBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                pairBtn.disabled = true;
+                pairBtn.textContent = 'Connecting…';
+                statusLabel.hidden = false;
+                statusLabel.style.color = '#38bdf8';
+                statusLabel.textContent = `Waiting for approval on ${peer.name}…`;
+
+                try {
+                    let result = null;
+                    if (peer.type === 'ble' || peer.type === 'combo') {
+                        const res = await fetch('/api/ble/pair', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                address: peer.bleAddress,
+                                path: peer.blePath,
+                                deviceName: peer.name
+                            })
+                        });
+                        if (res.ok) {
+                            result = await res.json();
+                        }
+                    }
+
+                    if (result && result.status === 'accepted') {
+                        statusLabel.textContent = 'Accepted!';
+                        if (result.token) token.set(result.token);
+                        if (result.userId) setStoredUserId(result.userId);
+                        if (result.masterKey) {
+                            try {
+                                const incoming = TeilenCrypto.unb64(result.masterKey);
+                                await TeilenCrypto.setMasterKey(incoming);
+                            } catch (_) {}
+                        }
+                        toast('Paired successfully!', 'success');
+                        closeModal(modalPairPhone);
+                        connect();
+                        await load();
+                        await loadDevices();
+                    } else if (result && result.status === 'rejected') {
+                        pairBtn.disabled = false;
+                        pairBtn.textContent = 'Pair';
+                        statusLabel.style.color = '#f87171';
+                        statusLabel.textContent = 'Pairing rejected';
+                    } else {
+                        pairBtn.disabled = false;
+                        pairBtn.textContent = 'Pair';
+                        statusLabel.style.color = '#f87171';
+                        statusLabel.textContent = (result && result.error) ? result.error : 'Pairing failed';
+                    }
+                } catch (err) {
+                    pairBtn.disabled = false;
+                    pairBtn.textContent = 'Pair';
+                    statusLabel.style.color = '#f87171';
+                    statusLabel.textContent = err.message || 'Connection failed';
+                }
+            });
+
+            actionContainer.appendChild(pairBtn);
+            li.appendChild(actionContainer);
+
+            modalNearbyList.appendChild(li);
+        });
+    }
+
     if (btnHeaderPair) {
         btnHeaderPair.addEventListener('click', () => {
             openModal(modalPairPhone);
             loadDevices();
             startPairing();
+            loadNearbyPeers();
         });
     }
 
@@ -2722,6 +3163,7 @@
 
     async function initApp() {
         try {
+            checkDesktopMode();
             // Unbreakable persistence rule: If token exists in storage, 100% preserve it and feed!
             if (token.get()) {
                 await showFeed();

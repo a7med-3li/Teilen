@@ -28,6 +28,13 @@ public class SecurityConfig {
             "/api/auth/device/qr.svg",
             "/api/auth/device/pending",
             "/api/auth/device/claim-invite",
+            "/api/auth/device/pair",
+            "/api/auth/device/pair/**",
+            "/api/lan/**",
+            "/api/local/**",
+            "/api/ble/**",
+            "/api/pairing/session/**",
+            "/api/transport/**",
             "/api/sessions/join/preview",
             "/api/version",
             "/api/admin/login"

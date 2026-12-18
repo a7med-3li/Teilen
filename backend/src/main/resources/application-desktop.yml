@@ -1,0 +1,33 @@
+server:
+  address: 0.0.0.0
+  port: 45890
+
+spring:
+  datasource:
+    url: jdbc:h2:file:${user.home}/.teilen/db/teilen_desktop;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+  flyway:
+    enabled: false # In desktop mode, let Hibernate ddl-auto: update manage the local H2 schema cleanly without PostgreSQL-specific syntax collisions
+  servlet:
+    multipart:
+      max-file-size: -1      # Unlimited file size for local LAN transfers (10GB+ supported)
+      max-request-size: -1
+      file-size-threshold: 2MB # Stream directly to disk instead of buffering in RAM
+
+teilen:
+  mode: desktop
+  storage-dir: ${user.home}/.teilen/ephemeral_blobs
+  max-blob-bytes: -1
+  storage:
+    blob-dir: ${user.home}/.teilen/ephemeral_blobs
+  lan:
+    service-type: "_teilen._tcp.local."
+    port: 45890
